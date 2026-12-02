@@ -16,6 +16,13 @@
  *        sidebar sections and "Add to queue" hidden
  *   (D)  Player controls: "Playback speed" and "Quality" buttons replace the
  *        settings button; trimmed speed presets with the current one filled
+ *   (E)  Switched off at the source: the fullscreen "More videos" grid (and
+ *        its chevron and scroll gesture), the "-10" seek bubble on the
+ *        playhead, "Products in the video", and "Enhanced bitrate" upsells;
+ *        captions start off on every video
+ *   (F)  Background tabs: player changes wait until the tab is shown, and a
+ *        player stuck "loading" a video that was never allowed to start (for
+ *        example by an autoplay blocker) is put back into a clean paused state
  *
  * Settings arrive from content/isolated.js through a DOM CustomEvent.
  */
@@ -67,6 +74,176 @@
   }
 
   // ===========================================================================
+  // (E) Player features switched off through YouTube's own experiment flags
+  // ===========================================================================
+  // The player builds these features only when their flag is on, so with the
+  // flag off they never exist (no element, no listener, no data request).
+  // Flags reach the player through ytcfg, defined by an inline script before
+  // the player loads; every ytcfg.set() is followed by our override.
+
+  const FLAGS_OFF = [
+    // The seek bubble on the playhead ("-10" when rewinding): YouTube's
+    // "unified seek" UI is on if any one of these is on.
+    "web_player_unified_seek",
+    "unified_seek_enable_chapter_seeking",
+    "unified_seek_enable_dtts",
+    "unified_seek_enable_premium_skip_ahead",
+    "unified_seek_enable_skip_to_live",
+    "unified_seek_enable_speedmaster",
+    // The fullscreen "More videos" grid: its chevron, its scroll-up gesture,
+    // and its "v" keyboard shortcut.
+    "web_player_enable_fullscreen_grid_components",
+  ];
+  const FLAGS_OFF_RE = new RegExp(`(^|&)(${FLAGS_OFF.join("|")})=[^&]*`, "g");
+
+  function overrideFlags(data) {
+    if (!data || typeof data !== "object") return;
+    const flags = data.EXPERIMENT_FLAGS;
+    if (flags && typeof flags === "object") {
+      for (const flag of FLAGS_OFF) if (flag in flags) flags[flag] = false;
+    }
+    const contexts = data.WEB_PLAYER_CONTEXT_CONFIGS;
+    if (contexts && typeof contexts === "object") {
+      for (const context of Object.values(contexts)) {
+        if (typeof context?.serializedExperimentFlags === "string") {
+          context.serializedExperimentFlags = context.serializedExperimentFlags.replace(FLAGS_OFF_RE, "$1$2=false");
+        }
+      }
+    }
+  }
+
+  {
+    const WRAPPED = Symbol.for("fixyoutube.ytcfg-wrapped");
+    const wrapConfig = (config) => {
+      if (!config || typeof config.set !== "function" || config.set[WRAPPED]) return;
+      const set = config.set;
+      const wrapped = function () {
+        const result = set.apply(this, arguments);
+        try {
+          overrideFlags(typeof config.d === "function" ? config.d() : null);
+        } catch (e) {
+          /* ignore */
+        }
+        return result;
+      };
+      wrapped[WRAPPED] = true;
+      config.set = wrapped;
+    };
+    try {
+      if (window.ytcfg) {
+        wrapConfig(window.ytcfg);
+        overrideFlags(window.ytcfg.d?.());
+      } else {
+        let config;
+        Object.defineProperty(window, "ytcfg", {
+          configurable: true,
+          enumerable: true,
+          get: () => config,
+          set: (value) => {
+            config = value;
+            wrapConfig(value);
+          },
+        });
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  // ===========================================================================
+  // Removed from YouTube's data before the page or player sees it
+  // ===========================================================================
+  // What is removed here is never built, rendered, or loaded (CSS still hides
+  // each of these in case YouTube ever delivers it another way):
+  //   - (E) "Products in the video" (productsInVideoOverlayRenderer) and the
+  //     "1080p Premium" / "Enhanced bitrate" qualities (paygatedQualitiesMetadata)
+  //   - (B5) Info cards (the player response's cards) and end screens (endScreen)
+  //   - Fullscreen action bar above the controls (fullscreenQuickActionsBar)
+  //   - (B6) Live chat (conversationBar): the chat frame is never loaded
+  //   - Search-by-voice button (voiceSearchButton)
+  //   - (B6) Shorts shelves, and the watch page's ticket and merch shelves
+  //   - (C) Sidebar sections "Explore" and "More from YouTube", and "Report history"
+  //   - Video previews on hover (inlinePlayerData, inlinePlaybackEndpoint): the
+  //     preview player never loads, and no player data is prefetched on hover
+  //   - Animated thumbnails (animatedThumbnailOverlayViewModel, richThumbnail)
+  //   - (B3) Ambient mode's container (pageVisualEffects)
+
+  /** Object keys deleted wherever they appear. */
+  const REMOVED_KEYS = new Set([
+    "productsInVideoOverlayRenderer",
+    "paygatedQualitiesMetadata",
+    "endScreen",
+    "fullscreenQuickActionsBar",
+    "conversationBar",
+    "voiceSearchButton",
+    "inlinePlayerData",
+    "inlinePlaybackEndpoint",
+    "richThumbnail",
+    "pageVisualEffects",
+  ]);
+  /** List entries removed when they are one of these renderers. */
+  const REMOVED_ITEMS = new Set([
+    "reelShelfRenderer",
+    "merchShelfRenderer",
+    "ticketShelfRenderer",
+    "animatedThumbnailOverlayViewModel",
+  ]);
+  const REMOVED_GUIDE_SECTIONS = /^(explore|more from youtube)$/i;
+  /** Cheap pre-check on a response's text: worth parsing only if one of these occurs. */
+  const PRUNE_MARKERS = [...REMOVED_KEYS, ...REMOVED_ITEMS, '"cards"', "guideSectionRenderer"].map((key) =>
+    key.startsWith('"') ? key : `"${key}"`,
+  );
+
+  function guideText(value) {
+    return value?.simpleText || value?.runs?.map((r) => r.text).join("") || "";
+  }
+
+  /** True for list entries that should not exist at all. */
+  function isRemovedItem(item) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const keys = Object.keys(item);
+    if (keys.length === 1 && REMOVED_ITEMS.has(keys[0])) return true;
+    const entry = item.guideEntryRenderer;
+    if (entry?.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url === "/reporthistory") return true;
+    const section = item.guideSectionRenderer;
+    if (section) {
+      if (REMOVED_GUIDE_SECTIONS.test(guideText(section.formattedTitle).trim())) return true;
+      if (Array.isArray(section.items) && section.items.length === 0) return true; // Emptied below.
+    }
+    return false;
+  }
+
+  /** Prunes a response (any shape) in place; returns whether anything changed. */
+  function pruneData(value, depth = 0) {
+    if (!value || typeof value !== "object" || depth > 40) return false;
+    let changed = false;
+    if (Array.isArray(value)) {
+      for (const item of value) if (pruneData(item, depth + 1)) changed = true;
+      for (let i = value.length - 1; i >= 0; i--) {
+        if (isRemovedItem(value[i])) {
+          value.splice(i, 1);
+          changed = true;
+        }
+      }
+      return changed;
+    }
+    // Info cards: only the player response's own "cards" (it has videoDetails).
+    if ("cards" in value && "videoDetails" in value) {
+      delete value.cards;
+      changed = true;
+    }
+    for (const key of Object.keys(value)) {
+      if (REMOVED_KEYS.has(key)) {
+        delete value[key];
+        changed = true;
+      } else if (pruneData(value[key], depth + 1)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  // ===========================================================================
   // (B7) Regular frame rates
   // ===========================================================================
   // EFY made MediaSource.isTypeSupported() reject "framerate=48+" types. Current
@@ -111,35 +288,50 @@
     return changed;
   }
 
-  // The watch page embeds its first player response as a global variable.
-  {
-    let initial;
+  // The watch page embeds its first player response and page data as globals.
+  /** Intercepts a global the page assigns once, to clean it up first. */
+  function interceptGlobal(name, clean) {
+    let current;
     try {
-      Object.defineProperty(window, "ytInitialPlayerResponse", {
+      Object.defineProperty(window, name, {
         configurable: true,
         enumerable: true,
-        get: () => initial,
+        get: () => current,
         set: (value) => {
-          if (regularFrameRate) filterPlayerResponses(value);
-          initial = value;
+          try {
+            clean(value);
+          } catch (e) {
+            /* ignore */
+          }
+          current = value;
         },
       });
     } catch (e) {
       /* Already defined: nothing to intercept. */
     }
   }
+  interceptGlobal("ytInitialPlayerResponse", (value) => {
+    pruneData(value);
+    if (regularFrameRate) filterPlayerResponses(value);
+  });
+  interceptGlobal("ytInitialData", pruneData);
 
-  // Later player responses arrive through fetch().
+  // Later responses arrive through fetch().
+  const API_RE = /\/youtubei\/v1\/(player|next|get_watch|browse|search|guide)\b/;
   const PLAYER_API_RE = /\/youtubei\/v1\/(player|get_watch)\b/;
   const nativeFetch = window.fetch;
   window.fetch = async function (input, init) {
     const response = await nativeFetch.apply(this, arguments);
-    if (!regularFrameRate) return response;
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || "";
-    if (!PLAYER_API_RE.test(url) || !response.ok) return response;
+    if (!API_RE.test(url) || !response.ok) return response;
     try {
-      const json = await response.clone().json();
-      if (!filterPlayerResponses(json)) return response;
+      const text = await response.clone().text();
+      const filterFormats = regularFrameRate && PLAYER_API_RE.test(url);
+      if (!filterFormats && !PRUNE_MARKERS.some((marker) => text.includes(marker))) return response;
+      const json = JSON.parse(text);
+      let changed = pruneData(json);
+      if (filterFormats && filterPlayerResponses(json)) changed = true;
+      if (!changed) return response;
       return new Response(JSON.stringify(json), {
         status: response.status,
         statusText: response.statusText,
@@ -221,6 +413,8 @@
     // Stable Volume ("DRC") and Voice boost default to off for every video.
     setPlayerStorage(localStorage, "yt-player-drc-pref", 0, ONE_YEAR_MS);
     setPlayerStorage(localStorage, "yt-player-voice-boost", 0, ONE_YEAR_MS);
+    // (E) Captions: forget "captions were on last time" (also enforced per video).
+    localStorage.removeItem("yt-player-sticky-caption");
   } catch (e) {
     /* Storage can be unavailable in some embedded contexts. */
   }
@@ -346,6 +540,7 @@
       return;
     }
     ensureControlButtons(player);
+    ensureMenuIcons(player);
     updateControlLabels(player);
     if (isAdShowing(player)) return; // Leave ads alone; apply once content starts.
 
@@ -355,7 +550,7 @@
 
     let state = playerStates.get(player);
     if (!state || state.videoId !== videoId) {
-      state = { videoId, speedDone: false, qualityDone: false, setupDone: false };
+      state = { videoId, speedDone: false, qualityDone: false, setupDone: false, captionsUntil: 0 };
       playerStates.set(player, state);
     }
     const playerState = call(player, "getPlayerState");
@@ -372,6 +567,8 @@
     if (voiceBoost !== undefined && voiceBoost !== 0) call(player, "setVoiceBoostUserPreference", 0);
     // (B3) Autoplay off.
     disableAutoplay(player);
+    // (E) Captions off at the start of every video.
+    enforceCaptionsOff(player, state, playerState);
 
     if (!settings) return; // Speed and quality wait for the user's settings.
 
@@ -392,7 +589,12 @@
 
     // (B2) Quality. Applies to every eligible player (watch pages, playlists,
     // embeds, channel trailers), unlike EFY's per-context settings.
-    if (!state.qualityDone) {
+    // In a background tab, a quality switch before the video has ever played
+    // makes the player reload its stream while nobody is watching (and while
+    // an autoplay blocker may be holding playback); it waits until the tab is
+    // shown. The stored preference above already starts the stream at the
+    // chosen quality.
+    if (!state.qualityDone && !(document.hidden && playerState !== PLAYING)) {
       if (!settings.autoQuality) {
         state.qualityDone = true;
       } else {
@@ -404,6 +606,20 @@
         }
       }
     }
+  }
+
+  /**
+   * Turns captions off when a video starts, however they were left. Checked
+   * until a few seconds into playback (YouTube can turn them on shortly after
+   * starting); after that the viewer is free to turn them on.
+   */
+  const CAPTIONS_GRACE_MS = 3000;
+
+  function enforceCaptionsOff(player, state, playerState) {
+    if (state.captionsUntil === Infinity) return;
+    if (call(player, "isSubtitlesOn") === true) call(player, "toggleSubtitles");
+    if (playerState === PLAYING && !state.captionsUntil) state.captionsUntil = Date.now() + CAPTIONS_GRACE_MS;
+    if (state.captionsUntil && Date.now() > state.captionsUntil) state.captionsUntil = Infinity;
   }
 
   /** Highest available quality at or below the target; otherwise the lowest available. */
@@ -636,6 +852,7 @@
   const HIDDEN_MENU_LABELS = /^(stable volume|ambient mode|voice boost|autoplay|sleep timer|subtitles(\/cc)?|captions)$/i;
   /** Playback speed presets kept (YouTube also offers 1.25x and a 3x upsell). */
   const KEPT_SPEED_PRESETS = new Set(["1", "1.5", "1.75", "2"]);
+  const PREMIUM_QUALITY_RE = /\bpremium\b|enhanced bitrate/i;
   const MENU_ITEM_CHECKED = "data-fixyoutube-checked";
   const SPEED_PRESET_SHOWN = "data-fixyoutube-shown";
   const SPEED_SELECTED = "data-fixyoutube-selected";
@@ -666,6 +883,16 @@
         wrapper.setAttribute(HIDDEN_ATTR, "");
       }
       changed = true;
+    }
+    // (E) "Enhanced bitrate" / "Premium" quality entries (normally never
+    // built, see pruneData). Quality entries are rebuilt and relabeled
+    // per video, so they are re-checked every time.
+    for (const item of player.querySelectorAll(".ytp-settings-menu .ytp-quality-menu .ytp-menuitem")) {
+      const upsell = !!item.querySelector(".ytp-menuitem-premium-badge") || PREMIUM_QUALITY_RE.test(item.textContent);
+      if (upsell !== item.hasAttribute(HIDDEN_ATTR)) {
+        item.toggleAttribute(HIDDEN_ATTR, upsell);
+        changed = true;
+      }
     }
     if (changed) markSelectedSpeed(player);
     if (menu) {
@@ -746,26 +973,50 @@
       attributeFilter: ["class"],
     });
     updateQualityBadge(player, settingsButton);
-    copyMenuIcons(player, settingsButton);
+    ensureMenuIcons(player);
     updateControlLabels(player);
   }
 
+  /** Icons copied from YouTube's menu, kept for every later player and page. */
+  const iconCache = new Map();
+  const iconAttempts = new WeakMap();
+  const MAX_ICON_ATTEMPTS = 5;
+
   /**
    * Uses YouTube's own icons from the menu entries. The menu builds its
-   * entries the first time it opens, so if needed it is opened and closed
-   * again in the same task (never painted).
+   * entries when it opens, so if needed it is opened and closed again in the
+   * same task (never painted). In a tab loaded in the background the entries
+   * may not exist yet the first time (the video's data isn't loaded), so this
+   * is retried (on player events, the periodic check, and when the tab is
+   * shown) until both icons are in place.
    */
-  function copyMenuIcons(player, settingsButton) {
+  function ensureMenuIcons(player) {
+    const missing = CONTROLS.map((control) => [control, player.querySelector(`[${CONTROL_ATTR}="${control.id}"]`)]).filter(
+      ([, button]) => button && !button.querySelector("svg"),
+    );
+    if (!missing.length) return;
     const menu = player.querySelector(":scope > .ytp-settings-menu");
-    if (!menu) return;
-    if (!menu.querySelector(".ytp-menuitem") && !isMenuOpen(menu)) {
-      settingsButton.click();
-      settingsButton.click();
+    const settingsButton = player.querySelector(".ytp-settings-button");
+    const readIcons = () => {
+      for (const [control] of missing) {
+        if (iconCache.has(control.id) || !menu) continue;
+        const svg = findMenuItem(menu, control)?.querySelector(".ytp-menuitem-icon svg");
+        if (svg) iconCache.set(control.id, svg.cloneNode(true));
+      }
+    };
+    readIcons();
+    const uncached = missing.some(([control]) => !iconCache.has(control.id));
+    if (uncached && menu && settingsButton && !isMenuOpen(menu) && !isAdShowing(player) && call(player, "getVideoData")?.video_id) {
+      const attempts = iconAttempts.get(player) || 0;
+      if (attempts < MAX_ICON_ATTEMPTS) {
+        iconAttempts.set(player, attempts + 1);
+        settingsButton.click();
+        settingsButton.click();
+        readIcons();
+      }
     }
-    for (const control of CONTROLS) {
-      const button = player.querySelector(`[${CONTROL_ATTR}="${control.id}"]`);
-      if (!button || button.querySelector("svg")) continue;
-      const svg = findMenuItem(menu, control)?.querySelector(".ytp-menuitem-icon svg");
+    for (const [control, button] of missing) {
+      const svg = iconCache.get(control.id);
       if (svg) button.prepend(svg.cloneNode(true));
     }
   }
@@ -1093,6 +1344,71 @@
   }
 
   // ===========================================================================
+  // (E) No scrolling on a video: YouTube's own wheel gestures on the player
+  // (the fullscreen grid, volume) never see the wheel. In fullscreen the
+  // wheel does nothing at all; elsewhere the page itself still scrolls.
+  // Scrollable menus inside the player (such as Quality) still scroll.
+  // ===========================================================================
+
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const player = target?.closest(".html5-video-player");
+      if (!player || !isEligiblePlayer(player) || target.closest(".ytp-popup")) return;
+      event.stopImmediatePropagation();
+      if (document.fullscreenElement) event.preventDefault();
+    },
+    { capture: true, passive: false },
+  );
+
+  // ===========================================================================
+  // (F) Background tabs and autoplay blockers
+  // ===========================================================================
+  // When a video's playback is refused (an autoplay blocker such as
+  // AutoplayStopper, or the browser), YouTube can be left believing it is
+  // playing or buffering while the video element is paused: the loading
+  // spinner shows, and the first clicks only "pause" what YouTube thinks is
+  // playing. Once the tab is visible and that mismatch has lasted a moment,
+  // the player is told to pause, which shows the normal paused state; a
+  // single click or key press then starts the video. Nothing is started.
+
+  const BUFFERING = 3;
+  const STUCK_MS = 1500;
+  const stuckSince = new WeakMap();
+
+  function unstickPlayer(player) {
+    if (document.hidden || !player.isConnected || isAdShowing(player)) {
+      stuckSince.delete(player);
+      return;
+    }
+    const video = player.querySelector("video.html5-main-video") || player.querySelector("video");
+    const playerState = call(player, "getPlayerState");
+    const stuck = !!video && video.paused && !video.ended && (playerState === PLAYING || playerState === BUFFERING);
+    if (!stuck) {
+      stuckSince.delete(player);
+      return;
+    }
+    const since = stuckSince.get(player);
+    if (!since) {
+      stuckSince.set(player, Date.now());
+      setTimeout(() => unstickPlayer(player), STUCK_MS + 100);
+    } else if (Date.now() - since >= STUCK_MS) {
+      stuckSince.delete(player);
+      call(player, "pauseVideo");
+    }
+  }
+
+  /** Work that waited for the tab to be shown. */
+  function onTabShown() {
+    for (const player of attachedPlayers) {
+      if (!player.isConnected) continue;
+      handlePlayer(player); // Deferred quality, icons, labels.
+      unstickPlayer(player);
+    }
+  }
+
+  // ===========================================================================
   // DOM scanning (one pass per frame at most)
   // ===========================================================================
 
@@ -1122,8 +1438,10 @@
     if (document.hidden) setTimeout(() => scanQueued && scan(), 300);
     else requestAnimationFrame(() => scanQueued && scan());
   }
-  // A scan queued with rAF just before the tab was hidden runs now.
-  document.addEventListener("visibilitychange", () => scanQueued && scan());
+  document.addEventListener("visibilitychange", () => {
+    if (scanQueued) scan(); // A scan queued with rAF just before the tab was hidden runs now.
+    if (!document.hidden) onTabShown();
+  });
 
   /** True for DOM changes inside a player we already handle (its time display,
    *  progress bar, and controls update constantly while the mouse is over it). */
@@ -1152,7 +1470,14 @@
   setInterval(() => {
     scheduleScan();
     for (const player of attachedPlayers) {
-      if (player.isConnected) disableAutoplay(player);
+      if (!player.isConnected) continue;
+      disableAutoplay(player);
+      ensureMenuIcons(player);
+      unstickPlayer(player);
+      const state = playerStates.get(player);
+      if (state && state.captionsUntil !== Infinity && !isAdShowing(player)) {
+        enforceCaptionsOff(player, state, call(player, "getPlayerState"));
+      }
     }
   }, 2000);
 

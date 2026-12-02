@@ -107,3 +107,17 @@ testing each piece of logic in place:
   hidden by selector).
 - Direct-load paths of the new changes (channel URL redirect, `ytInitialPlayerResponse` filtering),
   and the popup's new layout in the packaged extension.
+
+## Version 1.1.0 (December 2, 2026)
+
+One watch page load; everything else was checked against that page's own player script
+(`base.js`, read from cache) and live player, without further page loads.
+
+| Change | Result |
+|---|---|
+| Source of each feature | Seek bubble = "unified seek", on if any of 6 flags is on; fullscreen grid, chevron, wheel gesture, and `v` key all gated on `web_player_enable_fullscreen_grid_components`; "Products in the video" built from the watch data's `productsInVideoOverlayRenderer`; Premium/"Enhanced bitrate" qualities built from `playabilityStatus.paygatedQualitiesMetadata` |
+| Flag override | Applied to a copy of the page's real config: all 7 flags `true` → `false` in all 14 player contexts, no other flags changed |
+| Held/refused play | Mid-video, YouTube itself returns to a clean paused state (so the recovery only ever acts on a fresh background load, where it couldn't be reproduced without extra loads) |
+| Syntax | `content/main.js`, `content/isolated.js` parse (JavaScriptCore) |
+| Data removal (existing features) | Run on copies of the page's real watch data and player response: info cards, end screen, fullscreen action bar, voice-search button, and the Shorts shelf in the related videos removed (2.7 ms for both); sidebar pruning checked on a sample guide (Explore section and the lone "Report history" section removed, Subscriptions kept) |
+| Previews, animated thumbnails, ambient | Hover previews are built from `inlinePlayerData` (`inlinePlaybackEndpoint` in older layouts) and need it to start (checked in YouTube's app script); ambient mode reads `pageVisualEffects` with null checks. On a copy of the real watch data: 15 of 15 animated-thumbnail overlays and the ambient container removed; all 21 video cards and their still thumbnails kept |
