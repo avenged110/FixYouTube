@@ -112,8 +112,26 @@ ytd-watch-grid #cinematics:not(:has(.html5-video-player)) {
 .html5-video-player .ytp-cards-teaser,
 .html5-video-player .iv-drawer,
 .html5-video-player .html5-endscreen,
-.html5-video-player .ytp-endscreen-content,
-.html5-video-player.ended-mode .ytp-fullscreen-grid {
+.html5-video-player .ytp-endscreen-content {
+  display: none !important;
+}
+
+/* ==========================================================================
+   (E) Switched off at the source by main.js (YouTube's flags and data); these
+   only guarantee nothing shows if YouTube ever builds them another way.
+   ========================================================================== */
+
+/* Fullscreen "More videos" grid and its chevron. */
+.html5-video-player .ytp-fullscreen-grid,
+.html5-video-player .ytp-fullscreen-grid-expand-button,
+.html5-video-player .ytp-fullscreen-grid-hover-overlay,
+/* Video previews on hover (feeds and search). */
+ytd-video-preview,
+#video-preview,
+/* "Products in the video" (bottom left of the player). */
+.html5-video-player .ytp-featured-product,
+/* "Enhanced bitrate" / Premium quality entries. */
+.ytp-settings-menu .ytp-quality-menu .ytp-menuitem:has(.ytp-menuitem-premium-badge) {
   display: none !important;
 }
 

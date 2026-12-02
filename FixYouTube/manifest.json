@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FixYouTube",
   "description": "Dislike counts, a cleaner action row, 2x speed, automatic quality, theater mode, and no Shorts, autoplay, or overlays.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",
