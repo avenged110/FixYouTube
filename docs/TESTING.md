@@ -121,3 +121,35 @@ One watch page load; everything else was checked against that page's own player 
 | Syntax | `content/main.js`, `content/isolated.js` parse (JavaScriptCore) |
 | Data removal (existing features) | Run on copies of the page's real watch data and player response: info cards, end screen, fullscreen action bar, voice-search button, and the Shorts shelf in the related videos removed (2.7 ms for both); sidebar pruning checked on a sample guide (Explore section and the lone "Report history" section removed, Subscriptions kept) |
 | Previews, animated thumbnails, ambient | Hover previews are built from `inlinePlayerData` (`inlinePlaybackEndpoint` in older layouts) and need it to start (checked in YouTube's app script); ambient mode reads `pageVisualEffects` with null checks. On a copy of the real watch data: 15 of 15 animated-thumbnail overlays and the ambient container removed; all 21 video cards and their still thumbnails kept |
+
+## Version 1.1.1 (December 23, 2026)
+
+One signed-out homepage load. The signed-in sidebar was simulated: sample data in YouTube's new
+collapsible format, rendered by YouTube's own sidebar components on the live page.
+
+| Change | Result |
+|---|---|
+| Flat sidebar | Collapsible "Subscriptions" (30 channels, 25 behind "Show more"), "You", and "More" → Home, History, Playlists, Watch later, then all 30 channels; no headers, indents, lines, or "Show more"; rows evenly spaced (42px), including where the two groups meet |
+| Collapsed sidebar | Icons for Home, History, Playlists, and Watch later only |
+| Other layouts | `flattenGuide` run on sample data (JavaScriptCore): the previous sidebar format gives the same list; signed out gives Home only; data without Home is left untouched |
+| Syntax | `content/main.js` parses (JavaScriptCore) |
+
+The sidebar was then confirmed on a real signed-in account.
+
+### Regression check of every feature (December 23, 2026)
+
+The packaged extension was loaded in Chromium 159 (fresh signed-out profile) on live YouTube, and the
+automated suite was run inside its service worker (all passed).
+
+| Change by YouTube | Fix |
+|---|---|
+| The player menu now takes about 100 ms to close, so switching directly between the Speed and Quality menus only closed the menu | The second menu opens once the first has closed; verified in both directions |
+| Search's "Shorts" filter chip lost the label the stylesheet matched | Removed from the data; verified on direct loads and in-app searches |
+| End-screen data arrives as `endscreen` (still hidden, but no longer removed) | That key is removed too |
+
+Passed without changes: dislike and exact like counts, action row, 2x speed (1x on live streams),
+quality, standard frame rates, cards per row, theater mode, autoplay, captions, Stable Volume, Voice
+boost, speed presets, fullscreen, seek bubble, miniplayer, live chat, hover previews, related-video
+thumbnails, channel "Videos" tab, banners, Shorts results and redirect.
+
+Not covered: signed-in-only UI other than the sidebar, and embedded players on other websites.

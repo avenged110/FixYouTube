@@ -223,10 +223,27 @@ ytd-browse[page-subtype="channels"] ytd-video-renderer:has(.badge-style-type-mem
 }
 
 /* ==========================================================================
-   Sidebar: "Report history" (its section, and the "Explore" and "More from
-   YouTube" sections, are flagged by main.js by title)
+   Sidebar: one flat list (main.js rebuilds its data: Home, History, Playlists,
+   Watch later, then the subscriptions)
    ========================================================================== */
 
+/* No divider or gap between the top entries and the subscriptions. */
+ytd-guide-renderer #sections > ytd-guide-section-renderer {
+  border-bottom: none !important;
+}
+ytd-guide-renderer #sections > ytd-guide-section-renderer:not(:first-child) {
+  padding-top: 0 !important;
+}
+ytd-guide-renderer #sections > ytd-guide-section-renderer:not(:last-child) {
+  padding-bottom: 0 !important;
+}
+
+/* Footer links (Terms, Privacy, More). */
+ytd-guide-renderer #footer {
+  display: none !important;
+}
+
+/* "Report history", if the sidebar's data was not rebuilt. */
 ytd-guide-entry-renderer:has(> a[href="/reporthistory"]) {
   display: none !important;
 }
