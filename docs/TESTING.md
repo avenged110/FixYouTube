@@ -134,4 +134,22 @@ collapsible format, rendered by YouTube's own sidebar components on the live pag
 | Other layouts | `flattenGuide` run on sample data (JavaScriptCore): the previous sidebar format gives the same list; signed out gives Home only; data without Home is left untouched |
 | Syntax | `content/main.js` parses (JavaScriptCore) |
 
-Not covered: a real signed-in account, and the packaged extension loaded in Chrome.
+The sidebar was then confirmed on a real signed-in account.
+
+### Regression check of every feature (December 23, 2026)
+
+The packaged extension was loaded in Chromium 159 (fresh signed-out profile) on live YouTube, and the
+automated suite was run inside its service worker (all passed).
+
+| Change by YouTube | Fix |
+|---|---|
+| The player menu now takes about 100 ms to close, so switching directly between the Speed and Quality menus only closed the menu | The second menu opens once the first has closed; verified in both directions |
+| Search's "Shorts" filter chip lost the label the stylesheet matched | Removed from the data; verified on direct loads and in-app searches |
+| End-screen data arrives as `endscreen` (still hidden, but no longer removed) | That key is removed too |
+
+Passed without changes: dislike and exact like counts, action row, 2x speed (1x on live streams),
+quality, standard frame rates, cards per row, theater mode, autoplay, captions, Stable Volume, Voice
+boost, speed presets, fullscreen, seek bubble, miniplayer, live chat, hover previews, related-video
+thumbnails, channel "Videos" tab, banners, Shorts results and redirect.
+
+Not covered: signed-in-only UI other than the sidebar, and embedded players on other websites.
