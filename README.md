@@ -23,7 +23,7 @@ Not Optional/Configurable:
 - Removes the miniplayer.
 - Removes video overlays (info cards, end screens, etc.).
 - Hides the "action" buttons that appear atop video cards on hover.
-- Removes all left sidebar sections except for "Subscriptions" and "You."
+- Reduces the left sidebar to a flat list: Home, History, Playlists, Watch Later, and your subscriptions.
 - Hides all shorts.
 - Automatically loads channels to the "Videos" tab.
 - Reduces the ridiculous size of thumbnails to fit more of the title in cards/rows.

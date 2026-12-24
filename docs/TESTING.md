@@ -121,3 +121,17 @@ One watch page load; everything else was checked against that page's own player 
 | Syntax | `content/main.js`, `content/isolated.js` parse (JavaScriptCore) |
 | Data removal (existing features) | Run on copies of the page's real watch data and player response: info cards, end screen, fullscreen action bar, voice-search button, and the Shorts shelf in the related videos removed (2.7 ms for both); sidebar pruning checked on a sample guide (Explore section and the lone "Report history" section removed, Subscriptions kept) |
 | Previews, animated thumbnails, ambient | Hover previews are built from `inlinePlayerData` (`inlinePlaybackEndpoint` in older layouts) and need it to start (checked in YouTube's app script); ambient mode reads `pageVisualEffects` with null checks. On a copy of the real watch data: 15 of 15 animated-thumbnail overlays and the ambient container removed; all 21 video cards and their still thumbnails kept |
+
+## Version 1.1.1 (December 23, 2026)
+
+One signed-out homepage load. The signed-in sidebar was simulated: sample data in YouTube's new
+collapsible format, rendered by YouTube's own sidebar components on the live page.
+
+| Change | Result |
+|---|---|
+| Flat sidebar | Collapsible "Subscriptions" (30 channels, 25 behind "Show more"), "You", and "More" → Home, History, Playlists, Watch later, then all 30 channels; no headers, indents, lines, or "Show more"; rows evenly spaced (42px), including where the two groups meet |
+| Collapsed sidebar | Icons for Home, History, Playlists, and Watch later only |
+| Other layouts | `flattenGuide` run on sample data (JavaScriptCore): the previous sidebar format gives the same list; signed out gives Home only; data without Home is left untouched |
+| Syntax | `content/main.js` parses (JavaScriptCore) |
+
+Not covered: a real signed-in account, and the packaged extension loaded in Chrome.

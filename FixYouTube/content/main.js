@@ -162,7 +162,8 @@
   //   - (B6) Live chat (conversationBar): the chat frame is never loaded
   //   - Search-by-voice button (voiceSearchButton)
   //   - (B6) Shorts shelves, and the watch page's ticket and merch shelves
-  //   - (C) Sidebar sections "Explore" and "More from YouTube", and "Report history"
+  //   - (C) Everything in the sidebar except Home, History, Playlists, Watch later,
+  //     and the subscribed channels (see flattenGuide)
   //   - Video previews on hover (inlinePlayerData, inlinePlaybackEndpoint): the
   //     preview player never loads, and no player data is prefetched on hover
   //   - Animated thumbnails (animatedThumbnailOverlayViewModel, richThumbnail)
@@ -244,6 +245,73 @@
   }
 
   // ===========================================================================
+  // (C) Sidebar: one flat list
+  // ===========================================================================
+  // YouTube groups the sidebar into collapsible sections ("You", "Subscriptions",
+  // "More") with indented items and "Show more" entries. Rebuilding the sidebar's
+  // data as plain entries means none of that is ever created.
+
+  /** The entries above the subscriptions, by URL, in display order. */
+  const GUIDE_TOP_URLS = ["/", "/feed/history", "/feed/playlists", "/playlist?list=WL"];
+
+  /** Rebuilds sidebar data in place: the top entries, then every subscription. */
+  function flattenGuide(guide) {
+    if (!Array.isArray(guide?.items)) return false;
+    const top = new Map();
+    const channels = new Map();
+    const handlerDatas = new Set();
+
+    const collect = (items, inYou) => {
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        const entry = item?.guideEntryRenderer;
+        if (entry) {
+          const url = entry.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url;
+          const browseId = entry.navigationEndpoint?.browseEndpoint?.browseId;
+          if (GUIDE_TOP_URLS.includes(url)) {
+            if (!top.has(url)) top.set(url, item);
+          } else if (!inYou && entry.thumbnail && /^UC/.test(browseId || "") && !channels.has(browseId)) {
+            // Subscriptions have an avatar; YouTube's own channels (Music,
+            // Gaming...) have an icon. "You" can hold the user's own channel.
+            channels.set(browseId, item);
+          }
+          continue;
+        }
+        const group =
+          item?.guideSectionRenderer ||
+          item?.guideSubscriptionsSectionRenderer ||
+          item?.guideCollapsibleSectionEntryRenderer ||
+          item?.guideCollapsibleEntryRenderer;
+        if (!group) continue;
+        for (const name of group.handlerDatas || []) {
+          if (/SUBSCRIPTIONS/.test(name)) handlerDatas.add(name);
+        }
+        const header = group.headerEntry?.guideEntryRenderer;
+        const title = guideText(header?.formattedTitle || group.formattedTitle).trim();
+        const you = inYou || /^you$/i.test(title);
+        collect(group.items, you);
+        collect(group.sectionItems, you);
+        collect(group.expandableItems, you);
+      }
+    };
+    collect(guide.items, false);
+    if (!top.has("/")) return false; // Not a layout we know: leave it alone.
+
+    const topItems = GUIDE_TOP_URLS.filter((url) => top.has(url)).map((url) => top.get(url));
+    // The collapsed (icons only) sidebar shows just the "primary" entries.
+    for (const item of topItems) item.guideEntryRenderer.isPrimary = true;
+    guide.items = [{ guideSectionRenderer: { items: topItems } }];
+    if (channels.size || handlerDatas.size) {
+      // A section of its own, because YouTube adds new subscriptions at the start
+      // of the section with these handlers. youtube.css hides the seam.
+      guide.items.push({
+        guideSectionRenderer: { items: [...channels.values()], handlerDatas: [...handlerDatas] },
+      });
+    }
+    return true;
+  }
+
+  // ===========================================================================
   // (B7) Regular frame rates
   // ===========================================================================
   // EFY made MediaSource.isTypeSupported() reject "framerate=48+" types. Current
@@ -315,9 +383,11 @@
     if (regularFrameRate) filterPlayerResponses(value);
   });
   interceptGlobal("ytInitialData", pruneData);
+  interceptGlobal("ytInitialGuideData", flattenGuide);
 
   // Later responses arrive through fetch().
   const API_RE = /\/youtubei\/v1\/(player|next|get_watch|browse|search|guide)\b/;
+  const GUIDE_API_RE = /\/youtubei\/v1\/guide\b/;
   const PLAYER_API_RE = /\/youtubei\/v1\/(player|get_watch)\b/;
   const nativeFetch = window.fetch;
   window.fetch = async function (input, init) {
@@ -330,6 +400,7 @@
       if (!filterFormats && !PRUNE_MARKERS.some((marker) => text.includes(marker))) return response;
       const json = JSON.parse(text);
       let changed = pruneData(json);
+      if (GUIDE_API_RE.test(url) && flattenGuide(json)) changed = true;
       if (filterFormats && filterPlayerResponses(json)) changed = true;
       if (!changed) return response;
       return new Response(JSON.stringify(json), {
@@ -1186,6 +1257,7 @@
   // (C) Sidebar sections and "Add to queue" menu entries
   // ===========================================================================
 
+  // Only matters if the sidebar's data was not rebuilt by flattenGuide().
   const HIDDEN_GUIDE_SECTIONS = /^(explore|more from youtube)$/i;
 
   function flagGuideSections() {
